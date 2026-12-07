@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { example } from '../design/examples.mjs';
 import { deleteJoint, deletePart, requireDesign, validateDesign } from '../design/model.mjs';
-import { applyMove } from '../rules/moves.mjs';
+import { applyMove, moveChoices } from '../rules/moves.mjs';
 import { analyze } from '../search/plan.mjs';
+import { reachableStates, surveyHandover } from '../search/handover.mjs';
 import { begin, report, takeStep, undo } from '../run/rehearsal.mjs';
 import { instructionPacket, readDesign, replay, writeDesign } from '../packet/files.mjs';
 
@@ -113,4 +114,101 @@ test('solver feasibility agrees with direct enumeration on multiple overlapping 
     if (result.solved) assert.equal(end.size, 4);
     else assert.ok(result.blockedAtEnd.every(row => row.obstacles.length > 0));
   }
+});
+
+test('handover survey agrees with independent move-by-move enumeration on every observation mix', () => {
+  const design = example('stand');
+  const ids = design.joints.map(j => j.id);
+
+  // Independent enumerator: BFS from loose parts applying moves one at a time.
+  const states = [];
+  const seen = new Set(['']);
+  const queue = [new Set()];
+  while (queue.length) {
+    const state = queue.shift();
+    states.push(state);
+    for (const joint of ids) {
+      for (const kind of ['insert', 'remove']) {
+        const step = applyMove(design, state, { joint, kind });
+        if (!step.ok) continue;
+        const key = [...step.installed].sort().join(',');
+        if (!seen.has(key)) {
+          seen.add(key);
+          queue.push(step.installed);
+        }
+      }
+    }
+  }
+
+  const keyOf = mask => ids.filter((_, i) => mask & (1 << i)).sort().join(',');
+  assert.deepEqual(reachableStates(design).map(keyOf).sort(),
+    states.map(s => [...s].sort().join(',')).sort());
+
+  for (const a of ['', 'installed', 'absent']) {
+    for (const b of ['', 'installed', 'absent']) {
+      for (const c of ['', 'installed', 'absent']) {
+        const observed = { installed: [], absent: [] };
+        [a, b, c].forEach((mark, i) => mark && observed[mark].push(ids[i]));
+        const survey = surveyHandover(design, observed);
+        const expect = states.filter(s =>
+          observed.installed.every(id => s.has(id)) && observed.absent.every(id => !s.has(id)));
+        assert.equal(survey.reachable, states.length);
+        assert.equal(survey.matches, expect.length, JSON.stringify(observed));
+        assert.equal(survey.contradiction,
+          observed.installed.some(id => observed.absent.includes(id)));
+
+        let shared = null;
+        for (const state of expect) {
+          const ok = moveChoices(design, state).filter(x => x.ok).map(x => x.kind + ':' + x.joint);
+          shared = shared === null ? new Set(ok) : new Set([...shared].filter(k => ok.includes(k)));
+        }
+        assert.deepEqual(new Set(survey.common.map(x => x.kind + ':' + x.joint)),
+          shared ?? new Set(), JSON.stringify(observed));
+
+        if (!expect.length) {
+          assert.equal(survey.settled, null);
+          continue;
+        }
+        assert.deepEqual(survey.settled.installed, ids.filter(id => expect.every(s => s.has(id))));
+        assert.deepEqual(survey.settled.absent, ids.filter(id => expect.every(s => !s.has(id))));
+      }
+    }
+  }
+});
+
+test('handover observations narrow the matching states and only shared next steps survive', () => {
+  const design = example('stand');
+  const full = surveyHandover(design, {});
+  assert.equal(full.reachable, 8);
+  assert.equal(full.matches, 8);
+  assert.deepEqual(full.common, []);
+
+  const shelfIn = surveyHandover(design, { installed: ['S'] });
+  assert.equal(shelfIn.matches, 4);
+
+  const plateOut = surveyHandover(design, { installed: ['S'], absent: ['P'] });
+  assert.equal(plateOut.matches, 2);
+  assert.deepEqual(plateOut.common, []);
+
+  const stopOut = surveyHandover(design, { installed: ['S'], absent: ['P', 'B'] });
+  assert.equal(stopOut.matches, 1);
+  assert.deepEqual(stopOut.settled.installed, ['S']);
+  assert.deepEqual(stopOut.common.map(x => [x.joint, x.kind, x.direction]), [
+    ['B', 'insert', 'N'], ['S', 'remove', 'E'],
+  ]);
+});
+
+test('contradictory or unreachable observations report no match', () => {
+  const design = example('stand');
+  const direct = surveyHandover(design, { installed: ['S'], absent: ['S'] });
+  assert.equal(direct.contradiction, true);
+  assert.equal(direct.matches, 0);
+  assert.deepEqual(direct.common, []);
+  assert.equal(direct.settled, null);
+
+  const mutual = example('mutual');
+  assert.equal(surveyHandover(mutual, {}).matches, 3);
+  const blocked = surveyHandover(mutual, { installed: ['B', 'S'] });
+  assert.equal(blocked.contradiction, false);
+  assert.equal(blocked.matches, 0);
 });

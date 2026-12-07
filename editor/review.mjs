@@ -1,5 +1,5 @@
 import { actionLabel, obstacleLabel } from '../rules/moves.mjs';
-import { node } from './forms.mjs';
+import { node, optionList } from './forms.mjs';
 
 function list(tag, rows) {
   const el = node(tag);
@@ -63,5 +63,46 @@ export function drawRun(root, design, run, report, onStep) {
     history.append(node('summary', '操作记录（' + run.history.length + ' 步）'),
       list('ol', run.history.map(({ action }) => actionLabel(design, action))));
     root.append(history);
+  }
+}
+
+export function drawHandover(root, badge, design, observed, survey, onMark) {
+  root.replaceChildren();
+  const empty = !design.joints.length;
+  badge.textContent = empty ? '等待接合' : survey.matches ? survey.matches + ' 个符合状态' : '无匹配';
+  badge.classList.toggle('blocked', !empty && !survey.matches);
+  if (empty) {
+    root.append(node('p', '添加接合后，可按接班观察核对状态。'));
+    return;
+  }
+  root.append(node('p', '看不清的接合保持「未确认」，只标确定装上或确定未装的。'));
+  const grid = node('div', null, { class: 'observe-grid' });
+  for (const joint of design.joints) {
+    const select = optionList(node('select', null, { 'aria-label': '观察：' + joint.name }), [
+      ['', '未确认'], ['installed', '确定装上'], ['absent', '确定未装'],
+    ], observed.installed.has(joint.id) ? 'installed' : observed.absent.has(joint.id) ? 'absent' : '');
+    select.addEventListener('change', () => onMark(joint.id, select.value));
+    const label = node('label');
+    label.append(node('span', joint.name + ' [' + joint.id + ']'), select);
+    grid.append(label);
+  }
+  root.append(grid);
+  if (!survey.matches) {
+    const why = survey.contradiction ? '同一接合被同时标为确定装上和确定未装。'
+      : '没有从散件按规则可达且符合全部观察的状态。';
+    root.append(node('p', '无匹配：' + why + '请核对观察。', { class: 'warn' }));
+    return;
+  }
+  root.append(node('p', '符合观察的可达状态：' + survey.matches + ' / ' + survey.reachable + ' 个。'));
+  if (survey.matches === 1) {
+    const names = survey.settled.installed.map(id => design.joints.find(j => j.id === id).name);
+    root.append(node('p', '状态唯一确定，已接合：' + (names.join('、') || '无') + '。'));
+  }
+  if (survey.common.length) {
+    const heading = survey.matches > 1 ? '每个符合状态都能执行的共同下一步' : '可执行的下一步';
+    root.append(node('h3', heading),
+      list('ul', survey.common.map(action => actionLabel(design, action))));
+  } else if (survey.matches > 1) {
+    root.append(node('p', '这些状态没有共同可执行的下一步，补一条观察可缩小范围。', { class: 'warn' }));
   }
 }

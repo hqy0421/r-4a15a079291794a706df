@@ -1,12 +1,13 @@
 import { example } from '../design/examples.mjs';
 import { limits, requireDesign } from '../design/model.mjs';
 import { analyze } from '../search/plan.mjs';
+import { surveyHandover } from '../search/handover.mjs';
 import { begin, report, takeStep, undo } from '../run/rehearsal.mjs';
 import { instructionPacket, readDesign, writeDesign } from '../packet/files.mjs';
 import { canvasPoint, drawCanvas } from './canvas.mjs';
 import { drawFields, optionList } from './forms.mjs';
 import { showShop } from './shop.mjs';
-import { drawPlan, drawRun } from './review.mjs';
+import { drawHandover, drawPlan, drawRun } from './review.mjs';
 
 const $ = id => document.getElementById(id);
 const storageKey = 'joineryplan.design.v1';
@@ -19,6 +20,7 @@ function materialIdentity(drawing, previous) {
 }
 let selection = null;
 let run = begin();
+let handover = { installed: new Set(), absent: new Set() };
 let plan = analyze(design);
 let drag = null;
 
@@ -43,12 +45,15 @@ function commit(create, selected = null) {
     const candidate = materialIdentity(proposal, design.shopId);
     plan = analyze(candidate);
     const hadProgress = run.history.length > 0;
+    const hadMarks = handover.installed.size > 0 || handover.absent.size > 0;
     design = candidate;
     selection = selected;
     run = begin();
+    handover = { installed: new Set(), absent: new Set() };
     try {
       localStorage.setItem(storageKey, writeDesign(design));
-      tell(hadProgress ? '图纸已保存，排练已重开。' : '图纸已保存。');
+      const reopened = [hadProgress && '排练', hadMarks && '接班观察'].filter(Boolean).join('与');
+      tell('图纸已保存' + (reopened ? '，' + reopened + '已重开' : '') + '。');
     } catch {
       tell('当前图纸已更新，浏览器无法保存。可下载保留副本。', true);
     }
@@ -83,6 +88,16 @@ function renderRun() {
   $('reset').disabled = !run.history.length;
 }
 
+function renderHandover() {
+  drawHandover($('handover'), $('handover-badge'), design, handover, surveyHandover(design, handover),
+    (joint, mark) => {
+      handover.installed.delete(joint);
+      handover.absent.delete(joint);
+      if (mark) handover[mark].add(joint);
+      renderHandover();
+    });
+}
+
 function render() {
   $('title').textContent = design.name;
   $('summary').textContent = design.parts.length + ' 个构件 · ' + design.joints.length + ' 道接合';
@@ -93,6 +108,7 @@ function render() {
   renderFields();
   drawPlan($('plan'), $('plan-badge'), design, plan);
   renderRun();
+  renderHandover();
 }
 
 function select(value) {

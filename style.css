@@ -72,6 +72,9 @@ fieldset label { display: flex; gap: 4px; align-items: baseline; margin-top: 4px
 .tag.blocked { background: #f6e8dd; color: var(--warn); }
 .move { display: flex; gap: 7px; align-items: baseline; flex-wrap: wrap; padding-block: 5px; }
 .move button { text-align: start; white-space: normal; }
+.handover-card { grid-column: 1 / -1; }
+.observe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px 14px; margin-block: 6px 10px; }
+.observe-grid label { display: grid; gap: 3px; font-size: 13px; }
 details { margin-top: 14px; }
 summary { cursor: pointer; }
 @media (max-width: 790px) {
